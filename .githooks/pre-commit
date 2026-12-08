@@ -1,0 +1,24 @@
+#!/bin/bash
+#
+# Blockiert Commits, die einen GitHub-Token oder privaten Schlüssel hinzufügen.
+#
+# Einmalig aktivieren:
+#   git config core.hooksPath .githooks
+#
+# Geprüft werden nur die für den Commit vorgemerkten Zeilen – nicht der ganze
+# Arbeitsbaum. So kann kein Token in die (öffentliche) Historie gelangen.
+#
+set -euo pipefail
+
+PATTERNS='gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----'
+
+if matches=$(git diff --cached -U0 | grep -nE "^\+.*($PATTERNS)"); then
+    echo "FEHLER: Der Commit enthält etwas, das wie ein Token oder Schlüssel aussieht:"
+    echo "$matches"
+    echo ""
+    echo "Commit abgebrochen. Zugangsdaten aus der Datei entfernen und – falls sie"
+    echo "schon gepusht wurden – sofort widerrufen: https://github.com/settings/tokens"
+    exit 1
+fi
+
+exit 0

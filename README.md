@@ -7,8 +7,10 @@ offene Pull Requests anzeigt – mit Widget für den Schreibtisch.
 
 - **Repositories hinzufügen**: `owner/repo` oder eine komplette GitHub-URL einfügen.
   Öffentliche Repositories funktionieren ohne Login.
-- **Organisationen hinzufügen**: alle Repositories der Organisation werden zusammengezählt
-  (dafür ist ein Token nötig).
+- **Organisationen hinzufügen**: alle Repositories der Organisation werden zusammengezählt.
+  RepoCheck nutzt dafür denselben Token wie für alle anderen Quellen – auch für private
+  Organisationen. Einzelne Repository-Quellen derselben Organisation werden in der App nur
+  einmal angezeigt – unter der Organisation. Das Widget zeigt die Repositories einzeln.
 - **Sichtbare Repositories**: Die Einstellungen listen alle Repositories auf, die der Token
   lesen darf – eigene, freigegebene und die von Organisationen; verfolgte sind markiert.
 - **Stündliche Prüfung**: RepoCheck fragt automatisch im gewählten Intervall (Standard: stündlich),
@@ -20,8 +22,9 @@ offene Pull Requests anzeigt – mit Widget für den Schreibtisch.
 - **Titel und Autor**: Jede Zeile zeigt PR-Titel, Autor-Avatar, Accountnamen, Repository und Nummer.
 - **Benachrichtigung**: macOS-Benachrichtigung bei neuen Pull Requests und sobald ein PR
   bereit zum Mergen ist. Klick auf die Benachrichtigung öffnet den PR auf GitHub.
-- **Widget**: Klein, mittel und groß – Gesamtzahl offener PRs, bereite PRs und die Aufteilung
-  pro Repository/Organisation.
+- **Widget**: Klein, mittel und groß – Gesamtzahl offener PRs, bereite PRs und die Repositories
+  mit offenen PRs. Eine Organisation erscheint als ihre einzelnen Repositories, das Repository
+  mit den meisten offenen PRs zuerst. Ohne offene PRs bleibt die Liste leer.
 
 ## Voraussetzungen
 
@@ -100,13 +103,19 @@ GITHUB_TOKEN=… ./check.sh     # Token aus der Umgebung statt aus dem Schlüsse
 - **Widget-Render-Check** (`Checks/WidgetRenderCheck.swift`): rendert die echten
   Widget-Views für klein/mittel/groß mit SwiftUI `ImageRenderer`, schreibt PNGs nach
   `build/widget-render/` und prüft Bildgröße, gezeichnete Pixel, Farbanzahl, grüne/blaue
-  Akzente und dass sich die Zahlen im Bild ändern.
+  Akzente und dass sich die Zahlen im Bild ändern. Dazu prüft er die Repo-Zeilen: eine
+  Organisation erscheint als einzelne Repositories, das mit den meisten PRs zuerst, und
+  ohne offene PRs bleibt die Liste leer.
 
 ## Widget hinzufügen
 
 1. App einmal starten, damit macOS die Widget-Extension registriert.
 2. Rechtsklick auf den Schreibtisch → **Widgets bearbeiten** → **RepoCheck** auswählen.
 3. Größe wählen und platzieren.
+
+Das Widget listet die Repositories mit offenen Pull Requests, das Repository mit den meisten
+zuerst. Eine Organisation wird in ihre Repositories aufgeteilt. Ohne offene Pull Requests
+bleibt die Liste leer.
 
 Die Extension ist sandboxed (macOS registriert Widgets sonst gar nicht) und liest den
 gemeinsamen Stand über eine Lese-Ausnahme aus `~/Library/Application Support/RepoCheck/`.

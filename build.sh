@@ -25,6 +25,35 @@ SWIFT_FLAGS=(-O -swift-version 5 -target "$TARGET" -parse-as-library)
 APP_SOURCES=$(find "$ROOT/Sources/Shared" "$ROOT/Sources/App" -name '*.swift')
 WIDGET_SOURCES=$(find "$ROOT/Sources/Shared" "$ROOT/Sources/Widget" -name '*.swift')
 
+# Die Widget-Extension muss über NSExtensionMain starten. Ohne diesen Einstiegspunkt
+# startet sie direkt in WidgetBundle.main() und stürzt beim Laden ab; macOS zeigt
+# das Widget dann nicht in der Auswahl.
+check_widget_entry() {
+    local binary="$1" entryoff text_vmaddr text_fileoff entry_addr stub
+
+    # LC_MAIN nennt den Einstieg als Dateioffset, __TEXT bildet ihn auf eine
+    # Ladeadresse ab. Dort steht ein Sprung-Stub mit dem Namen der Funktion.
+    read -r entryoff text_vmaddr text_fileoff <<< "$(otool -l "$binary" | awk '
+        $1 == "cmd" && $2 == "LC_MAIN" {main = 1}
+        main && $1 == "entryoff" {entry = $2; main = 0}
+        $1 == "segname" && $2 == "__TEXT" {text = 1}
+        text && $1 == "vmaddr" {vm = $2}
+        text && $1 == "fileoff" {fo = $2; text = 0}
+        END {print entry, vm, fo}')"
+
+    entry_addr=$(printf '0x%016x' $(( text_vmaddr + entryoff - text_fileoff )))
+    stub=$(otool -Iv "$binary" | awk -v want="$entry_addr" '$1 == want {print $3; exit}')
+
+    if [[ "$stub" != "_NSExtensionMain" ]]; then
+        echo "FEHLER: Einstieg der Widget-Extension ist nicht _NSExtensionMain (gefunden: ${stub:-nichts})."
+        echo "        So stürzt das Widget beim Laden ab und erscheint nicht in der Auswahl."
+        echo "        Beim Widget-Aufruf in build.sh fehlt: -Xlinker -e -Xlinker _NSExtensionMain"
+        exit 1
+    fi
+
+    echo "==> Widget-Einstiegspunkt geprüft: _NSExtensionMain"
+}
+
 echo "==> Baue App"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WIDGET/Contents/MacOS"
@@ -43,8 +72,11 @@ swiftc "${SWIFT_FLAGS[@]}" \
     -application-extension \
     -framework WidgetKit \
     -framework SwiftUI \
+    -Xlinker -e -Xlinker _NSExtensionMain \
     -o "$WIDGET/Contents/MacOS/RepoCheckWidget" \
     $WIDGET_SOURCES
+
+check_widget_entry "$WIDGET/Contents/MacOS/RepoCheckWidget"
 
 cp "$ROOT/Resources/Info-Widget.plist" "$WIDGET/Contents/Info.plist"
 printf 'XPC!????' > "$WIDGET/Contents/PkgInfo"

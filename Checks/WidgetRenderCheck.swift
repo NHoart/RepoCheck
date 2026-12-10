@@ -79,7 +79,7 @@ struct WidgetRenderCheck {
         }
 
         print("RepoCheck Widget-Render-Check")
-        print("Erwartet: klein 3 offen/2 bereit, mittel 3 offen/2 bereit, groß 3 offen/2 Quellen")
+        print("Erwartet: klein 3 offen/2 bereit, mittel 3 offen/2 bereit, groß 3 offen/2 Repos")
         print("")
 
         var baselinePixels: [String: [UInt8]] = [:]
@@ -112,11 +112,69 @@ struct WidgetRenderCheck {
             return stats
         }
 
+        // Eine Organisation zeigt ihre Repositories einzeln; die Repositories mit den
+        // meisten offenen PRs stehen oben.
+        var orgSnapshot = RepoCheckSnapshot.sample
+        let orgID = UUID()
+        func orgPull(_ number: Int, repo: String, ready: Bool) -> PullRequestInfo {
+            PullRequestInfo(
+                id: number,
+                number: number,
+                title: "Sample pull request \(number)",
+                author: .init(login: "user\(number)", avatarURL: nil),
+                repoFullName: repo,
+                url: URL(string: "https://github.com/\(repo)/pull/\(number)")!,
+                isDraft: false,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+                updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                mergeable: true,
+                mergeState: ready ? "clean" : "blocked",
+                sourceIDs: [orgID]
+            )
+        }
+        orgSnapshot.summaries = [
+            SourceSummary(id: orgID, kind: .organization, title: "github", openCount: 4, readyCount: 1, repoCount: 3, error: nil)
+        ]
+        orgSnapshot.pulls = [
+            orgPull(1, repo: "github/hub", ready: true),
+            orgPull(2, repo: "github/hub", ready: false),
+            orgPull(3, repo: "github/cli", ready: false),
+            orgPull(4, repo: "github/docs", ready: false)
+        ]
+
+        let orgTitles = orgSnapshot.widgetRows.map(\.title)
+        let expectedTitles = ["github/hub", "github/cli", "github/docs"]
+        print("Organisation github, Zeilen oben zuerst: \(orgTitles.joined(separator: ", "))")
+        if orgTitles != expectedTitles {
+            problems.append("Organisation: Zeilen \(orgTitles.joined(separator: ", ")), erwartet \(expectedTitles.joined(separator: ", "))")
+        }
+        if orgTitles.contains("github") {
+            problems.append("Organisation erscheint noch als eigene Zeile")
+        }
+        if orgSnapshot.widgetRows.first?.openCount != 2 {
+            problems.append("Organisation: oberste Zeile zählt \(orgSnapshot.widgetRows.first?.openCount ?? -1) PRs, erwartet 2")
+        }
+
+        // Ohne offene Pull Requests bleibt die Liste leer.
+        var noPullSnapshot = RepoCheckSnapshot.sample
+        noPullSnapshot.summaries = []
+        noPullSnapshot.pulls = []
+        let noPullTitles = noPullSnapshot.widgetRows.map(\.title)
+        print("Ohne offene PRs, Zeilen: \(noPullTitles.count)")
+        if !noPullTitles.isEmpty {
+            problems.append("ohne offene PRs: \(noPullTitles.count) Zeilen statt 0 (\(noPullTitles.joined(separator: ", ")))")
+        }
+
         let small = check(SmallWidgetView(snapshot: snapshot), size: smallSize, name: "small", baseline: "small", expect: "3 offen / 2 bereit")
         let medium = check(MediumWidgetView(snapshot: snapshot), size: mediumSize, name: "medium", baseline: "medium", expect: "3 offen / 2 bereit")
-        let large = check(LargeWidgetView(snapshot: snapshot), size: largeSize, name: "large", baseline: "large", expect: "3 offen / 2 Quellen")
+        let large = check(LargeWidgetView(snapshot: snapshot), size: largeSize, name: "large", baseline: "large", expect: "3 offen / 2 Repos")
         let empty = check(EmptyWidgetView(), size: mediumSize, name: "empty", baseline: "medium", expect: "Leerzustand")
         let alt = check(SmallWidgetView(snapshot: altSnapshot), size: smallSize, name: "small-alt", baseline: "small", expect: "41 offen / 0 bereit")
+        let orgSmall = check(SmallWidgetView(snapshot: orgSnapshot), size: smallSize, name: "small-org", baseline: "small", expect: "4 offen / 1 bereit")
+        let orgMedium = check(MediumWidgetView(snapshot: orgSnapshot), size: mediumSize, name: "medium-org", baseline: "medium", expect: "3 Repo-Zeilen")
+        let orgLarge = check(LargeWidgetView(snapshot: orgSnapshot), size: largeSize, name: "large-org", baseline: "large", expect: "3 Repo-Zeilen")
+        let noPullMedium = check(MediumWidgetView(snapshot: noPullSnapshot), size: mediumSize, name: "medium-empty", baseline: "medium", expect: "leer")
+        let noPullLarge = check(LargeWidgetView(snapshot: noPullSnapshot), size: largeSize, name: "large-empty", baseline: "large", expect: "leer")
 
         if let small, let medium, let large {
             if Set([small.sha, medium.sha, large.sha]).count != 3 {
@@ -137,6 +195,21 @@ struct WidgetRenderCheck {
         }
         if let small, small.bluePixels < 5 {
             problems.append("klein: keine blauen Pixel (Akzent fehlt)")
+        }
+        if let orgMedium, let medium, orgMedium.sha == medium.sha {
+            problems.append("mittel: Repos einer Organisation sehen aus wie Quellen")
+        }
+        if let orgLarge, let large, orgLarge.sha == large.sha {
+            problems.append("groß: Repos einer Organisation sehen aus wie Quellen")
+        }
+        if let orgSmall, let small, orgSmall.sha == small.sha {
+            problems.append("klein: Organisation liefert dasselbe Bild wie die Beispiel-Quellen")
+        }
+        if let noPullMedium, let medium, noPullMedium.sha == medium.sha {
+            problems.append("mittel: ohne PRs sieht aus wie mit PRs")
+        }
+        if let noPullLarge, let large, noPullLarge.sha == large.sha {
+            problems.append("groß: ohne PRs sieht aus wie mit PRs")
         }
 
         print("")

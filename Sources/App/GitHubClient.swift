@@ -3,6 +3,27 @@ import Foundation
 struct GitHubFetchResult {
     var pulls: [PullRequestInfo]
     var failures: [UUID: String]
+    /// Number of repositories each source covers with the stored token.
+    var repoCounts: [UUID: Int]
+
+    /// Combines two fetch results. A pull request that both fetches return appears once.
+    func merging(_ other: GitHubFetchResult) -> GitHubFetchResult {
+        var pulls = self.pulls
+        var indexByID = Dictionary(uniqueKeysWithValues: pulls.indices.map { (pulls[$0].id, $0) })
+        for pull in other.pulls {
+            if let index = indexByID[pull.id] {
+                pulls[index].sourceIDs.formUnion(pull.sourceIDs)
+            } else {
+                indexByID[pull.id] = pulls.count
+                pulls.append(pull)
+            }
+        }
+        return GitHubFetchResult(
+            pulls: pulls,
+            failures: failures.merging(other.failures) { current, _ in current },
+            repoCounts: repoCounts.merging(other.repoCounts) { current, _ in current }
+        )
+    }
 }
 
 /// A repository the stored token is allowed to read (own, collaborator or organization member).
@@ -91,22 +112,7 @@ struct GitHubClient {
     func visibleRepositories(token: String?) async throws -> VisibleRepositoriesResult {
         guard let token, !token.isEmpty else { throw GitHubError.tokenRequired }
 
-        var repositories: [APIRepo] = []
-        var page = 1
-        while page <= 10 {
-            let batch: [APIRepo] = try await fetchObject("/user/repos", token: token, query: [
-                URLQueryItem(name: "per_page", value: "100"),
-                URLQueryItem(name: "page", value: "\(page)"),
-                URLQueryItem(name: "affiliation", value: "owner,collaborator,organization_member"),
-                URLQueryItem(name: "visibility", value: "all"),
-                URLQueryItem(name: "sort", value: "full_name"),
-                URLQueryItem(name: "direction", value: "asc")
-            ])
-            repositories.append(contentsOf: batch)
-            if batch.count < 100 { break }
-            page += 1
-        }
-
+        let repositories = try await userRepositories(token: token)
         let login = (try? await accountLogin(token: token)) ?? ""
         let visible = repositories.map { repo -> VisibleRepository in
             let parts = repo.fullName.split(separator: "/", maxSplits: 1).map(String.init)
@@ -130,14 +136,37 @@ struct GitHubClient {
         var byID: [Int: PullRequestInfo] = [:]
         var order: [Int] = []
         var failures: [UUID: String] = [:]
+        var repoCounts: [UUID: Int] = [:]
+        let accountLogin = (try? await accountLogin(token: token)) ?? ""
+
+        // One token covers all repositories it can read. Load that list once
+        // when organizations are tracked, so private organization repositories
+        // work even when the token has no separate /orgs access.
+        let tokenRepositories: [APIRepo]
+        if let token, !token.isEmpty, sources.contains(where: { $0.kind == .organization }) {
+            tokenRepositories = (try? await userRepositories(token: token)) ?? []
+        } else {
+            tokenRepositories = []
+        }
 
         for source in sources {
             do {
-                let repoNames = try await repoNames(for: source, token: token)
+                let repoNames = try await repoNames(
+                    for: source,
+                    token: token,
+                    accountLogin: accountLogin,
+                    tokenRepositories: tokenRepositories
+                )
+                repoCounts[source.id] = repoNames.count
                 guard !repoNames.isEmpty else {
-                    failures[source.id] = source.kind == .organization
-                        ? "Keine Repositories in dieser Organisation gefunden."
-                        : "Repository nicht gefunden."
+                    if source.kind == .organization {
+                        let hasToken = !(token ?? "").isEmpty
+                        failures[source.id] = hasToken
+                            ? "Keine Repositories sichtbar. Prüfe den Token-Zugriff auf die Organisation (Recht read:org)."
+                            : "Keine öffentlichen Repositories gefunden. Für private Organisationen ist ein Token nötig."
+                    } else {
+                        failures[source.id] = "Repository nicht gefunden."
+                    }
                     continue
                 }
 
@@ -165,25 +194,45 @@ struct GitHubClient {
 
         var pulls = order.compactMap { byID[$0] }
         pulls = await enrichWithMergeStatus(pulls, token: token)
-        return GitHubFetchResult(pulls: pulls, failures: failures)
+        return GitHubFetchResult(pulls: pulls, failures: failures, repoCounts: repoCounts)
     }
 
     // MARK: Source resolution
 
-    private func repoNames(for source: TrackedSource, token: String?) async throws -> [String] {
+    private func repoNames(
+        for source: TrackedSource,
+        token: String?,
+        accountLogin: String,
+        tokenRepositories: [APIRepo]
+    ) async throws -> [String] {
         switch source.kind {
         case .repository:
             return ["\(source.owner)/\(source.repo)"]
         case .organization:
-            let repos = try await repositories(inOrganization: source.owner, token: token)
+            // Prefer the repositories the token can see. That list includes
+            // private organization repositories.
+            let visible = tokenRepositories.filter {
+                ($0.owner?.login ?? "").caseInsensitiveCompare(source.owner) == .orderedSame
+            }
+            let repos = visible.isEmpty
+                ? try await repositories(of: source.owner, token: token, accountLogin: accountLogin)
+                : visible
+            // Archived repositories accept no new pull requests.
             return repos
                 .filter { $0.archived != true && $0.disabled != true }
-                .filter { ($0.openIssuesCount ?? 1) > 0 }
                 .map(\.fullName)
         }
     }
 
-    private func repositories(inOrganization login: String, token: String?) async throws -> [APIRepo] {
+    private func repositories(of login: String, token: String?, accountLogin: String) async throws -> [APIRepo] {
+        // The own account also lists private repositories through /user/repos.
+        if !accountLogin.isEmpty, login.caseInsensitiveCompare(accountLogin) == .orderedSame {
+            return try await pagedRepositories(
+                path: "/user/repos",
+                token: token,
+                extraQuery: [URLQueryItem(name: "affiliation", value: "owner")]
+            )
+        }
         do {
             return try await pagedRepositories(path: "/orgs/\(login)/repos", token: token)
         } catch GitHubError.notFound {
@@ -192,16 +241,44 @@ struct GitHubClient {
         }
     }
 
-    private func pagedRepositories(path: String, token: String?) async throws -> [APIRepo] {
+    /// Every repository the token may read: own, collaborator and organization
+    /// repositories. The same list feeds the settings screen and organization
+    /// sources, so one token is used for everything it has access to.
+    private func userRepositories(token: String?) async throws -> [APIRepo] {
         var all: [APIRepo] = []
         var page = 1
-        while page <= 5 {
-            let repos: [APIRepo] = try await fetchObject(path, token: token, query: [
+        while page <= 10 {
+            let batch: [APIRepo] = try await fetchObject("/user/repos", token: token, query: [
                 URLQueryItem(name: "per_page", value: "100"),
                 URLQueryItem(name: "page", value: "\(page)"),
-                URLQueryItem(name: "type", value: "all"),
-                URLQueryItem(name: "sort", value: "updated")
+                URLQueryItem(name: "affiliation", value: "owner,collaborator,organization_member"),
+                URLQueryItem(name: "visibility", value: "all"),
+                URLQueryItem(name: "sort", value: "full_name"),
+                URLQueryItem(name: "direction", value: "asc")
             ])
+            all.append(contentsOf: batch)
+            if batch.count < 100 { break }
+            page += 1
+        }
+        return all
+    }
+
+    private func pagedRepositories(path: String, token: String?, extraQuery: [URLQueryItem] = []) async throws -> [APIRepo] {
+        var all: [APIRepo] = []
+        var page = 1
+        while page <= 10 {
+            // GitHub rejects `type` together with `affiliation` (HTTP 422).
+            var query = [
+                URLQueryItem(name: "per_page", value: "100"),
+                URLQueryItem(name: "page", value: "\(page)"),
+                URLQueryItem(name: "sort", value: "updated")
+            ]
+            if extraQuery.isEmpty {
+                query.append(URLQueryItem(name: "type", value: "all"))
+            }
+            query.append(contentsOf: extraQuery)
+
+            let repos: [APIRepo] = try await fetchObject(path, token: token, query: query)
             all.append(contentsOf: repos)
             if repos.count < 100 { break }
             page += 1

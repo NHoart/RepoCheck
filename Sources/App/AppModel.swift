@@ -23,7 +23,7 @@ final class AppModel: ObservableObject {
         static let account = "accountLogin"
     }
 
-    @Published private(set) var snapshot = RepoCheckSnapshot()
+    @Published private(set) var snapshot: RepoCheckSnapshot
     @Published private(set) var isRefreshing = false
     @Published private(set) var hasToken: Bool
     @Published private(set) var accountLogin: String?
@@ -65,6 +65,7 @@ final class AppModel: ObservableObject {
     private var wakeObserver: NSObjectProtocol?
 
     init() {
+        snapshot = SharedStore.loadSnapshot() ?? RepoCheckSnapshot()
         let defaults = UserDefaults.standard
         if defaults.object(forKey: Keys.notifications) == nil {
             notificationsEnabled = true
@@ -83,7 +84,6 @@ final class AppModel: ObservableObject {
         guard !started else { return }
         started = true
 
-        snapshot = SharedStore.loadSnapshot() ?? RepoCheckSnapshot()
         if notificationsEnabled {
             await NotificationManager.shared.requestAuthorization()
         }
@@ -123,7 +123,21 @@ final class AppModel: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        let result = await client.fetch(sources: snapshot.sources, token: token)
+        // Hidden duplicates are not fetched twice: the parent source covers them.
+        let sources = SourceDeduplicator.visibleSources(snapshot.sources, failedSourceIDs: failedSourceIDs)
+        var result = await client.fetch(sources: sources, token: token)
+
+        // A failed organization or account must not hide its repositories.
+        // Fetch the repositories it covered, so their pull requests stay visible.
+        let fetched = Set(sources)
+        let missing = SourceDeduplicator
+            .visibleSources(snapshot.sources, failedSourceIDs: Set(result.failures.keys))
+            .filter { !fetched.contains($0) }
+        if !missing.isEmpty {
+            let extra = await client.fetch(sources: missing, token: token)
+            result = result.merging(extra)
+        }
+
         apply(result)
     }
 
@@ -137,13 +151,14 @@ final class AppModel: ObservableObject {
         var updated = RepoCheckSnapshot()
         updated.updatedAt = Date()
         updated.sources = snapshot.sources
-        updated.summaries = makeSummaries(pulls: result.pulls, failures: result.failures)
+        updated.summaries = makeSummaries(pulls: result.pulls, failures: result.failures, repoCounts: result.repoCounts)
         updated.pulls = PullRequestInfo.sortedForDisplay(result.pulls)
         // Beim allerersten Sync ist noch nichts "neu" – sonst wäre jedes Badge markiert.
         updated.newPullIDs = seen.hasSynced ? result.pulls.filter { newIDs.contains($0.id) }.map(\.id) : []
         updated.errorMessage = result.failures.values.sorted().first
         updated.lastRefreshFailed = result.pulls.isEmpty && !result.failures.isEmpty
         snapshot = updated
+        remapSelectionToVisibleSource()
         SharedStore.saveSnapshot(updated)
 
         var seenState = SeenState()
@@ -164,25 +179,56 @@ final class AppModel: ObservableObject {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    private func makeSummaries(pulls: [PullRequestInfo], failures: [UUID: String]) -> [SourceSummary] {
-        snapshot.sources.map { source in
+    private func makeSummaries(pulls: [PullRequestInfo], failures: [UUID: String], repoCounts: [UUID: Int]) -> [SourceSummary] {
+        SourceDeduplicator.visibleSources(snapshot.sources, failedSourceIDs: Set(failures.keys)).map { source in
             let matching = pulls.filter {
                 $0.sourceIDs.contains(source.id) || source.matchesRepoFullName($0.repoFullName)
             }
-            let repos = Set(matching.map(\.repoFullName))
             return SourceSummary(
                 id: source.id,
                 kind: source.kind,
                 title: source.title,
                 openCount: matching.count,
                 readyCount: matching.filter { $0.readiness == .ready }.count,
-                repoCount: source.kind == .organization ? repos.count : 1,
+                repoCount: repoCounts[source.id] ?? (source.kind == .organization ? 0 : 1),
                 error: failures[source.id]
             )
         }
     }
 
     // MARK: Sources
+
+    /// Sources whose last fetch failed. Their covered repositories become visible again.
+    private var failedSourceIDs: Set<UUID> {
+        Set(snapshot.summaries.filter { $0.error != nil }.map(\.id))
+    }
+
+    /// Sources that the app shows. A repository that an organization or account
+    /// already covers appears only once, under that source.
+    /// When the parent source has an error, its repositories appear on their own.
+    var visibleSources: [TrackedSource] {
+        SourceDeduplicator.visibleSources(snapshot.sources, failedSourceIDs: failedSourceIDs)
+    }
+
+    /// Sources hidden because a parent source already covers them.
+    var coveredSources: [CoveredSource] {
+        SourceDeduplicator.coveredSources(in: snapshot.sources, failedSourceIDs: failedSourceIDs)
+    }
+
+    /// True when this organization source is the signed-in account.
+    func isAccountSource(_ source: TrackedSource) -> Bool {
+        guard source.kind == .organization, let login = accountLogin, !login.isEmpty else { return false }
+        return source.owner.caseInsensitiveCompare(login) == .orderedSame
+    }
+
+    /// Short text for the settings when double sources are hidden.
+    var duplicateSourcesNote: String? {
+        let count = coveredSources.count
+        guard count > 0 else { return nil }
+        return count == 1
+            ? "1 Quelle ist doppelt und wird nur einmal angezeigt – unter ihrer Organisation bzw. ihrem Konto."
+            : "\(count) Quellen sind doppelt und werden nur einmal angezeigt – unter ihrer Organisation bzw. ihrem Konto."
+    }
 
     func addSource(kind: SourceKind, rawInput: String) async -> Bool {
         addErrorMessage = nil
@@ -204,9 +250,21 @@ final class AppModel: ObservableObject {
                 return false
             }
 
+            // Sources stay stored; duplicates are only hidden in the app.
+            let hiddenBefore = Set(coveredSources.map(\.id))
             snapshot.sources.append(verified)
             SharedStore.saveSnapshot(snapshot)
             await refresh()
+
+            let newlyHidden = coveredSources.filter {
+                !hiddenBefore.contains($0.id) && $0.coveredBy.id == verified.id
+            }
+            if !newlyHidden.isEmpty {
+                let count = newlyHidden.count
+                show(count == 1
+                    ? "1 doppelte Quelle wird jetzt nur unter \(verified.title) angezeigt."
+                    : "\(count) doppelte Quellen werden jetzt nur unter \(verified.title) angezeigt.", isError: false)
+            }
             return true
         } catch let error as GitHubError {
             addErrorMessage = error.errorDescription
@@ -218,6 +276,25 @@ final class AppModel: ObservableObject {
             addErrorMessage = SecretRedaction.redact(error.localizedDescription, secrets: [token].compactMap { $0 })
             return false
         }
+    }
+
+    /// Opens a source from a widget link: repocheck://source/<uuid>
+    func openURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "repocheck",
+              url.host?.lowercased() == "source",
+              let id = UUID(uuidString: url.lastPathComponent),
+              snapshot.sources.contains(where: { $0.id == id }) else { return }
+        selection = .source(id)
+        remapSelectionToVisibleSource()
+    }
+
+    /// Moves the selection from a hidden source to the source that covers it.
+    private func remapSelectionToVisibleSource() {
+        guard case .source(let id) = selection,
+              let source = snapshot.sources.first(where: { $0.id == id }),
+              let parent = SourceDeduplicator.parent(of: source, in: snapshot.sources, failedSourceIDs: failedSourceIDs)
+        else { return }
+        selection = .source(parent.id)
     }
 
     func removeSource(id: UUID) {
@@ -269,6 +346,45 @@ final class AppModel: ObservableObject {
     /// True when a tracked repository or organization source already covers this repository.
     func isTracked(repoFullName: String) -> Bool {
         snapshot.sources.contains { $0.matchesRepoFullName(repoFullName) }
+    }
+
+    /// The repository source added for exactly this repository, if any.
+    func repositorySource(repoFullName: String) -> TrackedSource? {
+        snapshot.sources.first { $0.kind == .repository && $0.matchesRepoFullName(repoFullName) }
+    }
+
+    /// The organization source that covers this repository, if any.
+    func organizationSource(repoFullName: String) -> TrackedSource? {
+        snapshot.sources.first { $0.kind == .organization && $0.matchesRepoFullName(repoFullName) }
+    }
+
+    /// Adds a repository from the visible list as a source, without a new API check:
+    /// the list already carries GitHub's casing and confirms the repository exists.
+    func addRepositorySource(_ repository: VisibleRepository) {
+        guard repositorySource(repoFullName: repository.fullName) == nil else { return }
+        guard organizationSource(repoFullName: repository.fullName) == nil else { return }
+        snapshot.sources.append(
+            TrackedSource(kind: .repository, owner: repository.owner, repo: repository.name)
+        )
+        SharedStore.saveSnapshot(snapshot)
+        show("\(repository.fullName) wird jetzt beobachtet.", isError: false)
+        Task { await refresh() }
+    }
+
+    /// Removes the repository source for this repository. An organization source is not touched.
+    func removeRepositorySource(_ repository: VisibleRepository) {
+        let removedIDs = snapshot.sources
+            .filter { $0.kind == .repository && $0.matchesRepoFullName(repository.fullName) }
+            .map(\.id)
+        guard !removedIDs.isEmpty else { return }
+        snapshot.sources.removeAll { removedIDs.contains($0.id) }
+        snapshot.summaries.removeAll { removedIDs.contains($0.id) }
+        SharedStore.saveSnapshot(snapshot)
+        if case .source(let selected) = selection, removedIDs.contains(selected) {
+            selection = .all
+        }
+        show("\(repository.fullName) wird nicht mehr beobachtet.", isError: false)
+        Task { await refresh() }
     }
 
     // MARK: Token

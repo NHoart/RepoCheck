@@ -4,16 +4,27 @@ import UserNotifications
 
 @main
 struct RepoCheckApp: App {
+    static let mainWindowID = "main"
+
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup("RepoCheck") {
+        WindowGroup("RepoCheck", id: Self.mainWindowID) {
             ContentView()
                 .environmentObject(model)
+                .modifier(UpdateCheckModifier())
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+                .onOpenURL { url in
+                    model.openURL(url)
+                }
         }
         .defaultSize(width: 1040, height: 660)
+        .handlesExternalEvents(matching: ["*"])
         .commands {
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesCommand()
+            }
             CommandGroup(after: .newItem) {
                 Button("Quelle hinzufügen …") {
                     NotificationCenter.default.post(name: .repocheckAddSource, object: nil)
@@ -61,6 +72,11 @@ extension Notification.Name {
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+
+        // Clean up leftovers of interrupted update runs in the background.
+        Task.detached(priority: .utility) {
+            UpdateInstaller.cleanUpStaleData()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

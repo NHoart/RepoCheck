@@ -25,6 +25,8 @@ offene Pull Requests anzeigt – mit Widget für den Schreibtisch.
 - **Widget**: Klein, mittel und groß – Gesamtzahl offener PRs, bereite PRs und die Repositories
   mit offenen PRs. Eine Organisation erscheint als ihre einzelnen Repositories, das Repository
   mit den meisten offenen PRs zuerst. Ohne offene PRs bleibt die Liste leer.
+- **Updates**: RepoCheck prüft beim Start höchstens einmal pro Tag auf eine neue Version,
+  prüft Prüfsumme und Signatur und ersetzt die installierte App auf Wunsch selbst.
 
 ## Voraussetzungen
 
@@ -40,8 +42,37 @@ offene Pull Requests anzeigt – mit Widget für den Schreibtisch.
 ./build.sh --open     # bauen, installieren und starten
 ```
 
+Das App-Icon liegt als `Resources/AppIcon.icns` im Bundle. Neu erzeugen:
+
+```bash
+swiftc -O Tools/MakeIcon.swift -o build/make-icon && ./build/make-icon Resources/AppIcon.icns
+```
+
 Die App wird ad-hoc signiert. Das reicht lokal für App und Widget; für die Weitergabe an andere
 Macs wäre eine Developer-ID-Signatur samt Notarisierung nötig.
+
+## Updates
+
+RepoCheck prüft beim Start höchstens einmal pro Tag, ob auf GitHub eine neuere Version
+veröffentlicht ist. Liegt die App in `/Applications` oder `~/Applications`, lädt sie das DMG,
+prüft die SHA-256-Prüfsumme und die Signatur, ersetzt die laufende App und startet neu.
+Startet die App aus `build/` oder aus einem anderen Ordner, zeigt sie nur den Download an.
+
+- **RepoCheck → Nach Updates suchen …** oder **Einstellungen → App-Updates** prüft sofort.
+- **Automatisch nach Updates suchen** in den Einstellungen schaltet die Prüfung beim Start ab.
+- Ein Update wird nur installiert, wenn das Release eine Prüfsumme mitbringt. Fehlt sie,
+  öffnet der Knopf die Release-Seite.
+
+### Release veröffentlichen
+
+1. In `Resources/Info-App.plist` und `Resources/Info-Widget.plist` `CFBundleShortVersionString`
+   (z. B. `1.1.0`) und `CFBundleVersion` erhöhen.
+2. Tag setzen und pushen: `git tag v1.1.0 && git push origin v1.1.0`. Der Workflow
+   `.github/workflows/release.yml` baut das DMG und hängt es an das Release.
+3. Lokal bauen: `./build.sh --dmg` schreibt `build/RepoCheck.dmg` und gibt die SHA-256-Summe
+   aus. Die Datei als `RepoCheck.dmg` an das Release `v1.1.0` anhängen.
+
+Tag und `CFBundleShortVersionString` müssen übereinstimmen; der Workflow bricht sonst ab.
 
 ## GitHub-Token (optional)
 
@@ -53,7 +84,8 @@ Für private Repositories, Organisationen und höhere Limits:
    **Token erstellen** klicken – der Link öffnet GitHub bereits mit den richtigen Rechten.
 2. Benötigte Scopes: `repo` (auch private Repositories) und `read:org` (Organisationen).
 3. Token einfügen und **Token speichern**. Der Token liegt im macOS-Schlüsselbund,
-   nicht in einer Datei.
+   nicht in einer Datei. Derselbe Token gilt für alle Quellen: eigene Repositories,
+   freigegebene Repositories und Organisationen.
 4. **Token entfernen** löscht ihn mit Bestätigung wieder aus dem Schlüsselbund; RepoCheck
    liest danach nur noch öffentliche Repositories.
 
@@ -85,7 +117,7 @@ rm ~/Library/LaunchAgents/com.repocheck.app.agent.plist
 ## Checks (reproduzierbar)
 
 ```bash
-./check.sh                    # Secret-Scan + echter GitHub-Abruf + Widget-Offscreen-Render
+./check.sh                    # Secret-Scan + GitHub-Abruf + Widget-Render + Updater-Check
 ./check.sh cli/cli            # anderes öffentliches Repository
 ./secret-scan.sh              # nur prüfen, ob ein Token im Projekt liegt
 GITHUB_TOKEN=… ./check.sh     # Token aus der Umgebung statt aus dem Schlüsselbund
@@ -106,6 +138,10 @@ GITHUB_TOKEN=… ./check.sh     # Token aus der Umgebung statt aus dem Schlüsse
   Akzente und dass sich die Zahlen im Bild ändern. Dazu prüft er die Repo-Zeilen: eine
   Organisation erscheint als einzelne Repositories, das mit den meisten PRs zuerst, und
   ohne offene PRs bleibt die Liste leer.
+- **Updater-Check** (`Checks/UpdaterCheck.swift`): baut das DMG (falls nötig), hängt es
+  über den echten Installer-Code ein, entpackt genau eine `RepoCheck.app` und prüft
+  Bundle-ID, Version und Signatur. Zusätzlich prüft er die Versionsvergleiche;
+  ein Fehler dort würde ein altes Update installieren oder ein neues übersehen.
 
 ## Widget hinzufügen
 
@@ -169,7 +205,7 @@ Zusätzlich:
 - Merge-Status wird pro Durchlauf für bis zu 120 Pull Requests (ohne Token: 12) einzeln
   abgefragt, weil GitHub `mergeable` nur pro PR liefert. Darüber hinaus bleibt der Status „unklar“.
 - Wiederholte anonyme Abrufe sind auf 60 Anfragen/Stunde begrenzt; ein Token erhöht das Limit.
-- Organisationen werden bis zu 500 Repositories tief gelesen; Repositories ohne offene
+- Organisationen werden bis zu 1.000 Repositories tief gelesen; Repositories ohne offene
   Issues/PRs werden übersprungen.
 - Die Liste der sichtbaren Repositories in den Einstellungen liest bis zu 1.000 Einträge.
 - Benachrichtigungen erscheinen nur, wenn macOS die Berechtigung erteilt hat
@@ -181,14 +217,14 @@ Zusätzlich:
 
 ```
 Sources/Shared/   Datenmodell und gemeinsamer JSON-Store (App + Widget)
-Sources/App/      SwiftUI-App, GitHub-Client, Keychain, Benachrichtigungen
+Sources/App/      SwiftUI-App, GitHub-Client, Keychain, Benachrichtigungen, Update-Prüfung
 Sources/Widget/   WidgetKit-Extension und renderbare Widget-Views
-Checks/           API-Check und Widget-Offscreen-Render
+Checks/           API-Check, Widget-Offscreen-Render und Updater-Check
 Resources/        Info.plists und Entitlements
 setup.sh          Einrichtung: pre-commit-Hook aktivieren (einmalig)
 build.sh          Bundle-Bau, Signierung, Installation, LaunchAgent
 check.sh          reproduzierbare Prüfungen
 secret-scan.sh    Suche nach Tokens/Schlüsseln in Dateien und Git-Historie
 .githooks/        pre-commit-Hook gegen Commits mit Token
-.github/          CI-Workflow für den Secret-Scan
+.github/          CI-Workflows für Secret-Scan und Release
 ```

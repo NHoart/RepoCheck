@@ -44,7 +44,7 @@ struct AddSourceSheet: View {
             }
 
             if kind == .organization {
-                Label("Alle Repositories der Organisation werden zusammengezählt. Bei privaten Organisationen braucht der Token das Recht read:org.", systemImage: "info.circle")
+                Label("Alle Repositories der Organisation werden zusammengezählt. RepoCheck nutzt dafür den gespeicherten Token – auch für private Organisationen (Recht read:org). Repositories, die du schon einzeln beobachtest, erscheinen danach nur einmal – unter der Organisation bzw. dem Konto.", systemImage: "info.circle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

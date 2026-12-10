@@ -8,6 +8,8 @@
 	<string>RepoCheck</string>
 	<key>CFBundleExecutable</key>
 	<string>RepoCheck</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.repocheck.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -17,9 +19,20 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.repocheck.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>repocheck</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>

@@ -1,8 +1,8 @@
 #!/bin/bash
 #
-# Reproduzierbare Checks für die zwei kritischen RepoCheck-Funktionen.
+# Reproduzierbare Checks für die kritischen RepoCheck-Funktionen.
 #
-#   ./check.sh                    GitHub-API-Check (anonym) + Widget-Render-Check
+#   ./check.sh                    GitHub-API-Check (anonym) + Widget- und Updater-Check
 #   ./check.sh cli/cli            API-Check gegen ein anderes öffentliches Repo
 #   ./check.sh                    API-Check mit dem Token aus dem Schlüsselbund (falls hinterlegt)
 #   GITHUB_TOKEN=… ./check.sh     API-Check mit einem Token aus der Umgebung
@@ -55,6 +55,19 @@ swiftc "${FLAGS[@]}" \
     "$ROOT"/Checks/WidgetRenderCheck.swift \
     -o "$OUT/widget-render-check"
 
+echo "==> Baue Updater-Check"
+DMG="$ROOT/build/RepoCheck.dmg"
+if [[ ! -f "$DMG" ]] || [[ -n "$(find "$ROOT/Sources" "$ROOT/Resources" -newer "$DMG" -type f -print -quit)" ]]; then
+    "$ROOT/build.sh" --dmg
+fi
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/Resources/Info-App.plist")"
+# shellcheck disable=SC2086
+swiftc "${FLAGS[@]}" \
+    "$ROOT"/Sources/App/UpdateChecker.swift \
+    "$ROOT"/Sources/App/UpdateInstaller.swift \
+    "$ROOT"/Checks/UpdaterCheck.swift \
+    -o "$OUT/updater-check"
+
 echo ""
 echo "================ GitHub-API-Check ================"
 "$OUT/api-check" "$REPO"
@@ -62,3 +75,7 @@ echo "================ GitHub-API-Check ================"
 echo ""
 echo "================ Widget-Render-Check ================"
 "$OUT/widget-render-check"
+
+echo ""
+echo "================ Updater-Check ================"
+"$OUT/updater-check" "$DMG" "$VERSION"

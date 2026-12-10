@@ -47,6 +47,68 @@ struct TrackedSource: Codable, Identifiable, Hashable {
     }
 }
 
+// MARK: - Double sources
+
+/// A source that is already covered by a parent source (organization or account).
+struct CoveredSource: Identifiable, Hashable {
+    var source: TrackedSource
+    var coveredBy: TrackedSource
+
+    var id: UUID { source.id }
+}
+
+/// Finds sources that another source already covers, so every repository is shown once.
+/// A repository source that an organization or account source covers is a duplicate.
+/// Two sources for the same organization, account or repository are duplicates too.
+/// A failed organization or account does not cover its repositories: they stay visible.
+enum SourceDeduplicator {
+    static func coveredSources(in sources: [TrackedSource], failedSourceIDs: Set<UUID> = []) -> [CoveredSource] {
+        let ordered = sources.sorted { $0.addedAt < $1.addedAt }
+
+        // The oldest source per organization or account login wins.
+        var parents: [String: TrackedSource] = [:]
+        for source in ordered where source.kind == .organization {
+            let key = source.owner.lowercased()
+            if parents[key] == nil { parents[key] = source }
+        }
+
+        var covered: [CoveredSource] = []
+        var seenRepositories: [String: TrackedSource] = [:]
+        for source in ordered {
+            switch source.kind {
+            case .organization:
+                let key = source.owner.lowercased()
+                if let parent = parents[key], parent.id != source.id {
+                    covered.append(CoveredSource(source: source, coveredBy: parent))
+                }
+            case .repository:
+                let fullName = "\(source.owner)/\(source.repo)".lowercased()
+                if let parent = parents[source.owner.lowercased()], !failedSourceIDs.contains(parent.id) {
+                    // Organization or account wins: show the repository only there.
+                    covered.append(CoveredSource(source: source, coveredBy: parent))
+                } else if let first = seenRepositories[fullName] {
+                    covered.append(CoveredSource(source: source, coveredBy: first))
+                } else {
+                    seenRepositories[fullName] = source
+                }
+            }
+        }
+        return covered
+    }
+
+    /// Sources to show. Every repository appears once, under its organization or account.
+    /// When the parent source failed, its repositories appear on their own.
+    static func visibleSources(_ sources: [TrackedSource], failedSourceIDs: Set<UUID> = []) -> [TrackedSource] {
+        let covered = Set(coveredSources(in: sources, failedSourceIDs: failedSourceIDs).map(\.id))
+        return sources.filter { !covered.contains($0.id) }
+    }
+
+    /// The source that covers this source, if any.
+    static func parent(of source: TrackedSource, in sources: [TrackedSource], failedSourceIDs: Set<UUID> = []) -> TrackedSource? {
+        coveredSources(in: sources, failedSourceIDs: failedSourceIDs).first { $0.source.id == source.id }?.coveredBy
+    }
+}
+
 // MARK: - Pull requests
 
 enum MergeReadiness: String, Codable, CaseIterable {

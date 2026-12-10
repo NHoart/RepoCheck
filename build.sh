@@ -5,6 +5,7 @@
 #   ./build.sh             nur bauen (build/RepoCheck.app)
 #   ./build.sh --install   zusätzlich nach ~/Applications installieren und registrieren
 #   ./build.sh --open      bauen, installieren und starten
+#   ./build.sh --dmg       zusätzlich build/RepoCheck.dmg für ein Release bauen
 #
 set -euo pipefail
 
@@ -64,6 +65,7 @@ swiftc "${SWIFT_FLAGS[@]}" \
     $APP_SOURCES
 
 cp "$ROOT/Resources/Info-App.plist" "$APP/Contents/Info.plist"
+cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 echo "==> Baue Widget-Extension"
@@ -89,7 +91,42 @@ codesign --force --sign - --timestamp=none \
 codesign --force --sign - --timestamp=none "$APP"
 codesign --verify --deep --strict "$APP"
 
-echo "==> Fertig: $APP"
+VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+echo "==> Fertig: $APP (Version $VERSION)"
+
+# Installationsimage für ein GitHub-Release. Der Auto-Updater lädt genau diese
+# Datei, prüft die Prüfsumme und ersetzt die laufende App.
+if [[ "${1:-}" == "--dmg" ]]; then
+    STAGE="$BUILD/dmg"
+    DMG="$BUILD/RepoCheck.dmg"
+    RW="$BUILD/RepoCheck-rw.dmg"
+    MOUNT="$BUILD/dmg-mount"
+    rm -rf "$STAGE" "$MOUNT"
+    mkdir -p "$STAGE"
+    cp -R "$APP" "$STAGE/RepoCheck.app"
+    ln -s /Applications "$STAGE/Applications"
+
+    # Aufräumen auch bei Abbruch: sonst bleibt ein Image eingehängt.
+    cleanup_dmg() {
+        hdiutil detach -quiet "$MOUNT" 2>/dev/null || true
+        rm -rf "$MOUNT" "$STAGE" "$RW"
+    }
+    trap cleanup_dmg EXIT
+
+    # Beschreibbar bauen und einhängen: nur so lassen sich die Symboldatei am
+    # Wurzelverzeichnis und das Finder-Flag "C" setzen.
+    hdiutil create -quiet -volname RepoCheck -srcfolder "$STAGE" -ov -format UDRW "$RW"
+    hdiutil attach -quiet -nobrowse -mountpoint "$MOUNT" "$RW"
+    cp "$ROOT/Resources/AppIcon.icns" "$MOUNT/.VolumeIcon.icns"
+    SetFile -a C "$MOUNT"
+    hdiutil detach -quiet "$MOUNT"
+
+    hdiutil convert -quiet "$RW" -format UDZO -ov -o "$DMG"
+    trap - EXIT
+    cleanup_dmg
+    echo "==> DMG: $DMG"
+    shasum -a 256 "$DMG"
+fi
 
 if [[ "${1:-}" == "--install" || "${1:-}" == "--open" ]]; then
     DEST="$HOME/Applications"

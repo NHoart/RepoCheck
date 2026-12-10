@@ -31,13 +31,18 @@ struct ContentView: View {
 struct SidebarView: View {
     @EnvironmentObject private var model: AppModel
     @Binding var showAddSheet: Bool
+    @State private var errorHelp: SourceErrorHelp?
 
     private var repositories: [TrackedSource] {
-        model.snapshot.sources.filter { $0.kind == .repository }
+        model.visibleSources.filter { $0.kind == .repository }
+    }
+
+    private var accounts: [TrackedSource] {
+        model.visibleSources.filter { model.isAccountSource($0) }
     }
 
     private var organizations: [TrackedSource] {
-        model.snapshot.sources.filter { $0.kind == .organization }
+        model.visibleSources.filter { $0.kind == .organization && !model.isAccountSource($0) }
     }
 
     var body: some View {
@@ -55,6 +60,14 @@ struct SidebarView: View {
                 }
             }
 
+            if !accounts.isEmpty {
+                Section("Konten") {
+                    ForEach(accounts) { source in
+                        sourceRow(source)
+                    }
+                }
+            }
+
             if !organizations.isEmpty {
                 Section("Organisationen") {
                     ForEach(organizations) { source in
@@ -67,6 +80,11 @@ struct SidebarView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             footer
         }
+        .sheet(item: $errorHelp) { help in
+            SourceErrorHelpSheet(help: help, model: model) {
+                Task { await model.refresh() }
+            }
+        }
     }
 
     private func overviewRow(_ selection: SidebarSelection, title: String, icon: String, count: Int) -> some View {
@@ -78,7 +96,9 @@ struct SidebarView: View {
     private func sourceRow(_ source: TrackedSource) -> some View {
         let summary = model.summary(for: source)
         return HStack(spacing: 7) {
-            Image(systemName: source.kind == .organization ? "building.2" : "shippingbox")
+            Image(systemName: source.kind == .organization
+                  ? (model.isAccountSource(source) ? "person.crop.circle" : "building.2")
+                  : "shippingbox")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
@@ -91,11 +111,23 @@ struct SidebarView: View {
                 }
             }
             Spacer(minLength: 4)
-            if summary?.error != nil {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
-                    .help(summary?.error ?? "")
+            if let error = summary?.error {
+                Button {
+                    errorHelp = SourceErrorHelpBuilder.help(
+                        for: error,
+                        source: source,
+                        isAccount: model.isAccountSource(source)
+                    )
+                } label: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.orange)
+                        .padding(2)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help(error)
+                .accessibilityLabel("Fehler beheben")
             }
             if let ready = summary?.readyCount, ready > 0 {
                 Circle()

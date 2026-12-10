@@ -67,4 +67,31 @@ jobs:
             exit 1
           fi
 
+          # Die Prüfsumme in den Notes muss zum zuletzt hochgeladenen DMG passen.
+          # Ohne diesen Schritt bleibt dort die Summe eines früheren Baus stehen.
+          sum="$(shasum -a 256 build/RepoCheck.dmg | awk '{print $1}')"
+          notes="$(mktemp)"
+          for attempt in $(seq 1 5); do
+            body="$(gh release view "$tag" --json body --jq .body)"
+            printf '%s\n' "$body" > "$notes"
+            if grep -qE '[0-9a-f]{64}' "$notes"; then
+              sed -i '' -E "s/[0-9a-f]{64}/$sum/g" "$notes"
+            else
+              printf '\n**Prüfsumme** (SHA-256) von `RepoCheck.dmg`:\n`%s`\n' "$sum" >> "$notes"
+            fi
+            if gh release edit "$tag" --notes-file "$notes" >/dev/null; then
+              if [[ "$(gh release view "$tag" --json body --jq .body)" == *"$sum"* ]]; then
+                echo "Prüfsumme in den Release-Notes: $sum"
+                break
+              fi
+            fi
+            echo "Notizen-Update fehlgeschlagen (Versuch $attempt). Warte 3 s."
+            sleep 3
+          done
+          rm -f "$notes"
+          if [[ "$(gh release view "$tag" --json body --jq .body)" != *"$sum"* ]]; then
+            echo "::error::Die Prüfsumme $sum steht nicht in den Release-Notes."
+            exit 1
+          fi
+
           gh release view "$tag" --json assets --jq '.assets[] | "\(.name) (\(.state))"'

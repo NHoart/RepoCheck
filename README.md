@@ -79,8 +79,9 @@ im Finder-Fenster die Installation und den ersten Start bei einer macOS-Warnung.
 prüft nach dem Bau, dass die Datei im Image liegt, und bricht sonst mit einer Meldung ab.
 
 Die SHA-256-Summe gilt nur für ein bestimmtes Image. Jede Änderung an `Installation.txt`
-und jeder neue Bau ändern sie, weil Zeitstempel im Image stehen. Trage die neue Summe
-deshalb überall ein, wo die alte steht – in den Release-Notes und in jeder Prüfsummen-Liste.
+und jeder neue Bau ändern sie, weil Zeitstempel im Image stehen. Läuft der Release über den
+Tag, schreibt der Workflow die neue Summe selbst in die Release-Notes. Bei einem lokalen
+Bau trägst du sie überall ein, wo die alte steht.
 
 ## GitHub-Token (optional)
 

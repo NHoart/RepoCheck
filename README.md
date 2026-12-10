@@ -74,6 +74,14 @@ Startet die App aus `build/` oder aus einem anderen Ordner, zeigt sie nur den Do
 
 Tag und `CFBundleShortVersionString` müssen übereinstimmen; der Workflow bricht sonst ab.
 
+Das DMG enthält neben der App die Datei `Installation.txt` aus `Resources/`. Sie erklärt
+im Finder-Fenster die Installation und den ersten Start bei einer macOS-Warnung. `build.sh`
+prüft nach dem Bau, dass die Datei im Image liegt, und bricht sonst mit einer Meldung ab.
+
+Die SHA-256-Summe gilt nur für ein bestimmtes Image. Jede Änderung an `Installation.txt`
+und jeder neue Bau ändern sie, weil Zeitstempel im Image stehen. Trage die neue Summe
+deshalb überall ein, wo die alte steht – in den Release-Notes und in jeder Prüfsummen-Liste.
+
 ## GitHub-Token (optional)
 
 Ohne Token liest RepoCheck öffentliche Repositories über die anonyme GitHub-API

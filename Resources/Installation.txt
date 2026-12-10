@@ -1,0 +1,34 @@
+RepoCheck installieren
+======================
+
+1. Ziehe RepoCheck.app in den Ordner „Programme“.
+2. Öffne RepoCheck im Ordner „Programme“.
+3. Erlaube Mitteilungen, wenn macOS danach fragt.
+
+Wenn macOS die App blockiert
+----------------------------
+
+Die App ist nicht bei Apple notarisiert. macOS zeigt beim ersten
+Start deshalb vielleicht eine Warnung.
+
+So öffnest du die App trotzdem:
+
+1. Rechtsklick auf RepoCheck.app (oder Ctrl-Klick).
+2. Wähle „Öffnen“ und dann noch einmal „Öffnen“.
+
+Klappt das nicht: Öffne die Systemeinstellungen, gehe zu
+„Datenschutz & Sicherheit“ und klicke bei RepoCheck auf
+„Dennoch öffnen“.
+
+Nach dem ersten Start
+---------------------
+
+- Öffentliche Repositories: In der App owner/repo oder eine ganze
+  GitHub-URL einfügen. Ein Login ist nicht nötig.
+- Private Repositories: Einstellungen öffnen (⌘,) und auf
+  „Token erstellen“ klicken. Der Token liegt nur im Schlüsselbund
+  dieses Macs.
+- Widget: Rechtsklick auf den Schreibtisch, dann
+  „Widgets bearbeiten“ und „RepoCheck“ wählen.
+
+RepoCheck braucht macOS 14 oder neuer.

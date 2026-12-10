@@ -106,6 +106,10 @@ if [[ "${1:-}" == "--dmg" ]]; then
     cp -R "$APP" "$STAGE/RepoCheck.app"
     ln -s /Applications "$STAGE/Applications"
 
+    # Kurze Anleitung liegt sichtbar im Image: Installation und erster Start
+    # auch dann, wenn macOS die nicht notarisierte App blockiert.
+    cp "$ROOT/Resources/Installation.txt" "$STAGE/Installation.txt"
+
     # Aufräumen auch bei Abbruch: sonst bleibt ein Image eingehängt.
     cleanup_dmg() {
         hdiutil detach -quiet "$MOUNT" 2>/dev/null || true
@@ -136,6 +140,28 @@ if [[ "${1:-}" == "--dmg" ]]; then
     hdiutil convert "$RW" -format UDZO -ov -o "$DMG"
     trap - EXIT
     cleanup_dmg
+
+    # Die Anleitung muss im fertigen Image liegen: Neue Nutzer sehen sie im
+    # Finder-Fenster, bevor sie die App starten.
+    VERIFY_MOUNT="$(mktemp -d "$BUILD/dmg-verify.XXXXXX")"
+    if ! hdiutil attach -nobrowse -readonly -mountpoint "$VERIFY_MOUNT" "$DMG" >/dev/null 2>&1; then
+        rmdir "$VERIFY_MOUNT" 2>/dev/null || true
+        echo "FEHLER: Das DMG ließ sich nicht prüfen: $DMG" >&2
+        exit 1
+    fi
+    guide_ok=false
+    if [[ -s "$VERIFY_MOUNT/Installation.txt" ]]; then
+        guide_ok=true
+    fi
+    hdiutil detach "$VERIFY_MOUNT" >/dev/null 2>&1 || true
+    rmdir "$VERIFY_MOUNT" 2>/dev/null || true
+    if [[ "$guide_ok" != true ]]; then
+        echo "FEHLER: Installation.txt fehlt im DMG oder ist leer: $DMG" >&2
+        echo "        Das Image ist unvollständig. Bitte nicht veröffentlichen." >&2
+        exit 1
+    fi
+    echo "==> Installation.txt im DMG geprüft"
+
     echo "==> DMG: $DMG"
     shasum -a 256 "$DMG"
 fi

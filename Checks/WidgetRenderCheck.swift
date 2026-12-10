@@ -142,7 +142,8 @@ struct WidgetRenderCheck {
             orgPull(4, repo: "github/docs", ready: false)
         ]
 
-        let orgTitles = orgSnapshot.widgetRows.map(\.title)
+        let orgRows = orgSnapshot.widgetRows
+        let orgTitles = orgRows.map(\.title)
         let expectedTitles = ["github/hub", "github/cli", "github/docs"]
         print("Organisation github, Zeilen oben zuerst: \(orgTitles.joined(separator: ", "))")
         if orgTitles != expectedTitles {
@@ -151,8 +152,8 @@ struct WidgetRenderCheck {
         if orgTitles.contains("github") {
             problems.append("Organisation erscheint noch als eigene Zeile")
         }
-        if orgSnapshot.widgetRows.first?.openCount != 2 {
-            problems.append("Organisation: oberste Zeile zählt \(orgSnapshot.widgetRows.first?.openCount ?? -1) PRs, erwartet 2")
+        if orgRows.first?.openCount != 2 {
+            problems.append("Organisation: oberste Zeile zählt \(orgRows.first?.openCount ?? -1) PRs, erwartet 2")
         }
 
         // Ohne offene Pull Requests bleibt die Liste leer.

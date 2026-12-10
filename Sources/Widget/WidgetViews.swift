@@ -4,8 +4,8 @@ import SwiftUI
 struct WidgetRow: Identifiable {
     let id: String
     let title: String
-    var openCount: Int
-    var readyCount: Int
+    let openCount: Int
+    let readyCount: Int
 }
 
 extension RepoCheckSnapshot {
@@ -14,27 +14,19 @@ extension RepoCheckSnapshot {
     /// Repositories with more open pull requests come first, equal counts by name.
     /// Without open pull requests there are no rows, so the widget stays empty.
     var widgetRows: [WidgetRow] {
-        var rows: [WidgetRow] = []
-
-        for pull in pulls {
-            let key = pull.repoFullName.lowercased()
-            if let index = rows.firstIndex(where: { $0.id == key }) {
-                rows[index].openCount += 1
-                if pull.readiness == .ready { rows[index].readyCount += 1 }
-            } else {
-                rows.append(WidgetRow(
+        Dictionary(grouping: pulls, by: { $0.repoFullName.lowercased() })
+            .map { key, group in
+                WidgetRow(
                     id: key,
-                    title: pull.repoFullName,
-                    openCount: 1,
-                    readyCount: pull.readiness == .ready ? 1 : 0
-                ))
+                    title: group[0].repoFullName,
+                    openCount: group.count,
+                    readyCount: group.filter { $0.readiness == .ready }.count
+                )
             }
-        }
-
-        return rows.sorted { lhs, rhs in
-            guard lhs.openCount == rhs.openCount else { return lhs.openCount > rhs.openCount }
-            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
-        }
+            .sorted { lhs, rhs in
+                guard lhs.openCount == rhs.openCount else { return lhs.openCount > rhs.openCount }
+                return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+            }
     }
 
     /// Sources whose last fetch failed. Every widget size shows a warning for them.
@@ -138,11 +130,9 @@ struct SmallWidgetView: View {
 struct MediumWidgetView: View {
     let snapshot: RepoCheckSnapshot
 
-    private var rows: [WidgetRow] {
-        Array(snapshot.widgetRows.prefix(4))
-    }
-
     var body: some View {
+        let rows = Array(snapshot.widgetRows.prefix(4))
+
         VStack(alignment: .leading, spacing: 0) {
             header
 
@@ -155,9 +145,7 @@ struct MediumWidgetView: View {
             }
 
             if rows.isEmpty {
-                Text("Keine offenen Pull Requests")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                WidgetEmptyRows()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 5) {
@@ -206,12 +194,11 @@ struct MediumWidgetView: View {
 struct LargeWidgetView: View {
     let snapshot: RepoCheckSnapshot
 
-    private var rows: [WidgetRow] {
-        let limit = snapshot.hasWidgetWarning ? 7 : 9
-        return Array(snapshot.widgetRows.prefix(limit))
-    }
-
     var body: some View {
+        let allRows = snapshot.widgetRows
+        let hasWarning = snapshot.hasWidgetWarning
+        let rows = Array(allRows.prefix(hasWarning ? 7 : 9))
+
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -230,13 +217,13 @@ struct LargeWidgetView: View {
             HStack(spacing: 22) {
                 WidgetStat(value: snapshot.openCount, label: "offen", tint: .blue)
                 WidgetStat(value: snapshot.readyCount, label: "bereit zum Mergen", tint: .green)
-                WidgetStat(value: snapshot.widgetRows.count, label: "Repos", tint: .secondary)
+                WidgetStat(value: allRows.count, label: "Repos", tint: .secondary)
             }
             .padding(.vertical, 10)
 
             Divider().opacity(0.18)
 
-            if snapshot.hasWidgetWarning {
+            if hasWarning {
                 Link(destination: snapshot.warningURL) {
                     WidgetErrorBanner(snapshot: snapshot, errorLines: 2)
                 }
@@ -244,9 +231,7 @@ struct LargeWidgetView: View {
             }
 
             if rows.isEmpty {
-                Text("Keine offenen Pull Requests")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                WidgetEmptyRows()
                     .padding(.top, 10)
             } else {
                 VStack(spacing: 5) {
@@ -368,8 +353,15 @@ struct WidgetRepoRow: View {
             Text("\(row.openCount)")
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(row.openCount > 0 ? .primary : .tertiary)
         }
+    }
+}
+
+struct WidgetEmptyRows: View {
+    var body: some View {
+        Text("Keine offenen Pull Requests")
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
     }
 }
 

@@ -115,13 +115,25 @@ if [[ "${1:-}" == "--dmg" ]]; then
 
     # Beschreibbar bauen und einhängen: nur so lassen sich die Symboldatei am
     # Wurzelverzeichnis und das Finder-Flag "C" setzen.
-    hdiutil create -quiet -volname RepoCheck -srcfolder "$STAGE" -ov -format UDRW "$RW"
-    hdiutil attach -quiet -nobrowse -mountpoint "$MOUNT" "$RW"
+    # Kein -quiet: schlägt ein Schritt fehl, steht die Meldung von hdiutil im Log
+    # (in CI sonst nur "Process completed with exit code 1").
+    hdiutil create -volname RepoCheck -srcfolder "$STAGE" -ov -format UDRW "$RW"
+    hdiutil attach -nobrowse -mountpoint "$MOUNT" "$RW"
     cp "$ROOT/Resources/AppIcon.icns" "$MOUNT/.VolumeIcon.icns"
     SetFile -a C "$MOUNT"
-    hdiutil detach -quiet "$MOUNT"
 
-    hdiutil convert -quiet "$RW" -format UDZO -ov -o "$DMG"
+    # Das System kann das Image kurz nach dem Kopieren noch beschäftigt halten
+    # (Spotlight, Finder). Ein einzelner detach scheitert dann mit "Resource busy".
+    for attempt in 1 2 3 4 5; do
+        hdiutil detach "$MOUNT" && break
+        if [[ "$attempt" == 5 ]]; then
+            echo "FEHLER: Das Image ließ sich nicht aushängen: $MOUNT" >&2
+            exit 1
+        fi
+        sleep 2
+    done
+
+    hdiutil convert "$RW" -format UDZO -ov -o "$DMG"
     trap - EXIT
     cleanup_dmg
     echo "==> DMG: $DMG"

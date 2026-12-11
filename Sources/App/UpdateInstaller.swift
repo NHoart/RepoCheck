@@ -217,8 +217,9 @@ enum UpdateInstaller {
     /// Mounts the DMG, copies its single app out and ejects the image.
     /// Also used by `Checks/UpdaterCheck.swift`.
     static func extractApp(from dmg: URL, into workDir: URL) throws -> URL {
-        // diskutil legt den Mountpunkt an und löscht ihn beim Aushängen.
+        // diskutil braucht einen vorhandenen Mountpunkt.
         let mountPoint = workDir.appendingPathComponent("mnt", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
         try run("/usr/sbin/diskutil", ["image", "attach", "-nobrowse", "-readOnly", "-mountPoint", mountPoint.path, dmg.path])
         // The defer belongs to this function, not to a block: the image must stay
         // mounted while its contents are copied.

@@ -97,34 +97,35 @@ echo "==> Fertig: $APP (Version $VERSION)"
 # Installationsimage für ein GitHub-Release. Der Auto-Updater lädt genau diese
 # Datei, prüft die Prüfsumme und ersetzt die laufende App.
 if [[ "${1:-}" == "--dmg" ]]; then
-    # Der Ordnername wird zum Volume-Namen im Image. --volumeName gibt es erst
-    # in neueren macOS-Fassungen, deshalb kommt der Name aus dem Ordner.
-    STAGE="$BUILD/dmg/RepoCheck"
     DMG="$BUILD/RepoCheck.dmg"
     RW="$BUILD/RepoCheck-rw.dmg"
     MOUNT="$BUILD/dmg-mount"
-    rm -rf "$STAGE"
-    mkdir -p "$STAGE"
-    cp -R "$APP" "$STAGE/RepoCheck.app"
-    ln -s /Applications "$STAGE/Applications"
-
-    # Kurze Anleitung liegt sichtbar im Image: Installation und erster Start
-    # auch dann, wenn macOS die nicht notarisierte App blockiert.
-    cp "$ROOT/Resources/Installation.txt" "$STAGE/Installation.txt"
 
     # Aufräumen auch bei Abbruch: sonst bleibt ein Image eingehängt.
     cleanup_dmg() {
         diskutil eject "$MOUNT" >/dev/null 2>&1 || true
-        rm -rf "$STAGE" "$RW"
+        rmdir "$MOUNT" 2>/dev/null || true
+        rm -f "$RW"
     }
     trap cleanup_dmg EXIT
 
     # Beschreibbar bauen und einhängen: nur so lassen sich die Symboldatei am
-    # Wurzelverzeichnis und das Finder-Flag "C" setzen.
+    # Wurzelverzeichnis und das Finder-Flag "C" setzen. Ein leeres Image mit
+    # Größe geht auch auf macOS 15; "create from <Ordner>" kann das erst ab 26.
     # Keine Ausgabeumleitung: schlägt ein Schritt fehl, steht die Meldung im Log
     # (in CI sonst nur "Process completed with exit code 1").
-    diskutil image create from --format RAW "$STAGE" "$RW"
+    SIZE=$(( $(du -sk "$APP" | cut -f1) * 2 + 20480 ))
+    diskutil image create blank --format RAW --size "${SIZE}k" --volumeName RepoCheck "$RW"
+    # diskutil braucht einen vorhandenen Mountpunkt.
+    mkdir -p "$MOUNT"
     diskutil image attach -nobrowse -mountPoint "$MOUNT" "$RW"
+    cp -R "$APP" "$MOUNT/RepoCheck.app"
+    ln -s /Applications "$MOUNT/Applications"
+
+    # Kurze Anleitung liegt sichtbar im Image: Installation und erster Start
+    # auch dann, wenn macOS die nicht notarisierte App blockiert.
+    cp "$ROOT/Resources/Installation.txt" "$MOUNT/Installation.txt"
+
     cp "$ROOT/Resources/AppIcon.icns" "$MOUNT/.VolumeIcon.icns"
     SetFile -a C "$MOUNT"
 
@@ -139,13 +140,14 @@ if [[ "${1:-}" == "--dmg" ]]; then
         sleep 2
     done
 
+    rm -f "$DMG"
     diskutil image create from --format UDZO "$RW" "$DMG"
     cleanup_dmg
 
     # Die Anleitung muss im fertigen Image liegen: Neue Nutzer sehen sie im
     # Finder-Fenster, bevor sie die App starten. Der Trap räumt das Image bei
-    # jedem Abbruch wieder weg. diskutil legt den Mountpunkt an und löscht ihn
-    # beim Aushängen.
+    # jedem Abbruch wieder weg.
+    mkdir -p "$MOUNT"
     if ! diskutil image attach -nobrowse -readOnly -mountPoint "$MOUNT" "$DMG" >/dev/null 2>&1; then
         echo "FEHLER: Das DMG ließ sich nicht prüfen: $DMG" >&2
         exit 1

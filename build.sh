@@ -97,7 +97,9 @@ echo "==> Fertig: $APP (Version $VERSION)"
 # Installationsimage für ein GitHub-Release. Der Auto-Updater lädt genau diese
 # Datei, prüft die Prüfsumme und ersetzt die laufende App.
 if [[ "${1:-}" == "--dmg" ]]; then
-    STAGE="$BUILD/dmg"
+    # Der Ordnername wird zum Volume-Namen im Image. --volumeName gibt es erst
+    # in neueren macOS-Fassungen, deshalb kommt der Name aus dem Ordner.
+    STAGE="$BUILD/dmg/RepoCheck"
     DMG="$BUILD/RepoCheck.dmg"
     RW="$BUILD/RepoCheck-rw.dmg"
     MOUNT="$BUILD/dmg-mount"
@@ -121,7 +123,7 @@ if [[ "${1:-}" == "--dmg" ]]; then
     # Wurzelverzeichnis und das Finder-Flag "C" setzen.
     # Keine Ausgabeumleitung: schlägt ein Schritt fehl, steht die Meldung im Log
     # (in CI sonst nur "Process completed with exit code 1").
-    diskutil image create from --format RAW --volumeName RepoCheck "$STAGE" "$RW"
+    diskutil image create from --format RAW "$STAGE" "$RW"
     diskutil image attach -nobrowse -mountPoint "$MOUNT" "$RW"
     cp "$ROOT/Resources/AppIcon.icns" "$MOUNT/.VolumeIcon.icns"
     SetFile -a C "$MOUNT"

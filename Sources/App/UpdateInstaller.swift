@@ -214,16 +214,15 @@ enum UpdateInstaller {
 
     // MARK: DMG
 
-    /// Mounts the DMG, copies its single app out and detaches the image.
+    /// Mounts the DMG, copies its single app out and ejects the image.
     /// Also used by `Checks/UpdaterCheck.swift`.
     static func extractApp(from dmg: URL, into workDir: URL) throws -> URL {
+        // diskutil legt den Mountpunkt an und löscht ihn beim Aushängen.
         let mountPoint = workDir.appendingPathComponent("mnt", isDirectory: true)
-        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
-
-        try run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mountPoint.path, dmg.path])
+        try run("/usr/sbin/diskutil", ["image", "attach", "-nobrowse", "-readOnly", "-mountPoint", mountPoint.path, dmg.path])
         // The defer belongs to this function, not to a block: the image must stay
         // mounted while its contents are copied.
-        defer { try? run("/usr/bin/hdiutil", ["detach", mountPoint.path]) }
+        defer { try? run("/usr/sbin/diskutil", ["eject", mountPoint.path]) }
 
         let apps = try FileManager.default
             .contentsOfDirectory(at: mountPoint, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
@@ -360,7 +359,8 @@ enum UpdateInstaller {
 
         let errorPipe = Pipe()
         process.standardError = errorPipe
-        process.standardOutput = Pipe()
+        // stdout wird nicht gelesen. Eine Pipe würde bei viel Ausgabe blockieren.
+        process.standardOutput = FileHandle.nullDevice
 
         do {
             try process.run()

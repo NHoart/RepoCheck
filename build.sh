@@ -101,7 +101,7 @@ if [[ "${1:-}" == "--dmg" ]]; then
     DMG="$BUILD/RepoCheck.dmg"
     RW="$BUILD/RepoCheck-rw.dmg"
     MOUNT="$BUILD/dmg-mount"
-    rm -rf "$STAGE" "$MOUNT"
+    rm -rf "$STAGE"
     mkdir -p "$STAGE"
     cp -R "$APP" "$STAGE/RepoCheck.app"
     ln -s /Applications "$STAGE/Applications"
@@ -112,24 +112,24 @@ if [[ "${1:-}" == "--dmg" ]]; then
 
     # Aufräumen auch bei Abbruch: sonst bleibt ein Image eingehängt.
     cleanup_dmg() {
-        hdiutil detach -quiet "$MOUNT" 2>/dev/null || true
-        rm -rf "$MOUNT" "$STAGE" "$RW"
+        diskutil eject "$MOUNT" >/dev/null 2>&1 || true
+        rm -rf "$STAGE" "$RW"
     }
     trap cleanup_dmg EXIT
 
     # Beschreibbar bauen und einhängen: nur so lassen sich die Symboldatei am
     # Wurzelverzeichnis und das Finder-Flag "C" setzen.
-    # Kein -quiet: schlägt ein Schritt fehl, steht die Meldung von hdiutil im Log
+    # Keine Ausgabeumleitung: schlägt ein Schritt fehl, steht die Meldung im Log
     # (in CI sonst nur "Process completed with exit code 1").
-    hdiutil create -volname RepoCheck -srcfolder "$STAGE" -ov -format UDRW "$RW"
-    hdiutil attach -nobrowse -mountpoint "$MOUNT" "$RW"
+    diskutil image create from --format RAW --volumeName RepoCheck "$STAGE" "$RW"
+    diskutil image attach -nobrowse -mountPoint "$MOUNT" "$RW"
     cp "$ROOT/Resources/AppIcon.icns" "$MOUNT/.VolumeIcon.icns"
     SetFile -a C "$MOUNT"
 
     # Das System kann das Image kurz nach dem Kopieren noch beschäftigt halten
-    # (Spotlight, Finder). Ein einzelner detach scheitert dann mit "Resource busy".
+    # (Spotlight, Finder). Ein einzelnes Aushängen scheitert dann mit "Resource busy".
     for attempt in 1 2 3 4 5; do
-        hdiutil detach "$MOUNT" && break
+        diskutil eject "$MOUNT" >/dev/null && break
         if [[ "$attempt" == 5 ]]; then
             echo "FEHLER: Das Image ließ sich nicht aushängen: $MOUNT" >&2
             exit 1
@@ -137,30 +137,25 @@ if [[ "${1:-}" == "--dmg" ]]; then
         sleep 2
     done
 
-    hdiutil convert "$RW" -format UDZO -ov -o "$DMG"
-    trap - EXIT
+    diskutil image create from --format UDZO "$RW" "$DMG"
     cleanup_dmg
 
     # Die Anleitung muss im fertigen Image liegen: Neue Nutzer sehen sie im
-    # Finder-Fenster, bevor sie die App starten.
-    VERIFY_MOUNT="$(mktemp -d "$BUILD/dmg-verify.XXXXXX")"
-    if ! hdiutil attach -nobrowse -readonly -mountpoint "$VERIFY_MOUNT" "$DMG" >/dev/null 2>&1; then
-        rmdir "$VERIFY_MOUNT" 2>/dev/null || true
+    # Finder-Fenster, bevor sie die App starten. Der Trap räumt das Image bei
+    # jedem Abbruch wieder weg. diskutil legt den Mountpunkt an und löscht ihn
+    # beim Aushängen.
+    if ! diskutil image attach -nobrowse -readOnly -mountPoint "$MOUNT" "$DMG" >/dev/null 2>&1; then
         echo "FEHLER: Das DMG ließ sich nicht prüfen: $DMG" >&2
         exit 1
     fi
-    guide_ok=false
-    if [[ -s "$VERIFY_MOUNT/Installation.txt" ]]; then
-        guide_ok=true
-    fi
-    hdiutil detach "$VERIFY_MOUNT" >/dev/null 2>&1 || true
-    rmdir "$VERIFY_MOUNT" 2>/dev/null || true
-    if [[ "$guide_ok" != true ]]; then
+    if [[ ! -s "$MOUNT/Installation.txt" ]]; then
         echo "FEHLER: Installation.txt fehlt im DMG oder ist leer: $DMG" >&2
         echo "        Das Image ist unvollständig. Bitte nicht veröffentlichen." >&2
         exit 1
     fi
     echo "==> Installation.txt im DMG geprüft"
+    cleanup_dmg
+    trap - EXIT
 
     echo "==> DMG: $DMG"
     shasum -a 256 "$DMG"

@@ -34,7 +34,7 @@ struct SidebarView: View {
     @State private var errorHelp: SourceErrorHelp?
 
     private var repositories: [TrackedSource] {
-        model.visibleSources.filter { $0.kind == .repository }
+        model.visibleSources.filter { model.isOrganizationRepository($0) }
     }
 
     private var accounts: [TrackedSource] {

@@ -100,13 +100,7 @@ struct GitHubClient {
             let repo: APIRepo = try await fetchObject("/repos/\(source.owner)/\(source.repo)", token: token)
             let parts = repo.fullName.split(separator: "/", maxSplits: 1).map(String.init)
             guard parts.count == 2 else { throw GitHubError.invalidResponse }
-            let ownerIsOrganization = (repo.owner?.type ?? "").caseInsensitiveCompare("Organization") == .orderedSame
-            return TrackedSource(
-                kind: .repository,
-                owner: parts[0],
-                repo: parts[1],
-                ownerIsOrganization: ownerIsOrganization
-            )
+            return TrackedSource(kind: .repository, owner: parts[0], repo: parts[1])
         case .organization:
             let user: APIUser = try await fetchObject("/users/\(source.owner)", token: token)
             return TrackedSource(kind: .organization, owner: user.login)

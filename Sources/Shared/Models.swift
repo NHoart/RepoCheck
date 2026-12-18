@@ -22,23 +22,13 @@ struct TrackedSource: Codable, Identifiable, Hashable {
     var owner: String
     var repo: String
     var addedAt: Date
-    /// True when the owner is an organization, false for a user account, nil while unknown.
-    var ownerIsOrganization: Bool?
 
-    init(
-        id: UUID = UUID(),
-        kind: SourceKind,
-        owner: String,
-        repo: String = "",
-        addedAt: Date = Date(),
-        ownerIsOrganization: Bool? = nil
-    ) {
+    init(id: UUID = UUID(), kind: SourceKind, owner: String, repo: String = "", addedAt: Date = Date()) {
         self.id = id
         self.kind = kind
         self.owner = owner
         self.repo = repo
         self.addedAt = addedAt
-        self.ownerIsOrganization = ownerIsOrganization
     }
 
     var title: String {

@@ -123,8 +123,6 @@ final class AppModel: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        await resolveMissingOwnerTypes(token: token)
-
         // Hidden duplicates are not fetched twice: the parent source covers them.
         let sources = SourceDeduplicator.visibleSources(snapshot.sources, failedSourceIDs: failedSourceIDs)
         var result = await client.fetch(sources: sources, token: token)
@@ -223,41 +221,6 @@ final class AppModel: ObservableObject {
         return source.owner.caseInsensitiveCompare(login) == .orderedSame
     }
 
-    /// True when a repository source belongs to an organization, not to a user account.
-    /// Only these repositories are listed under "Repositories" in the sidebar.
-    func isOrganizationRepository(_ source: TrackedSource) -> Bool {
-        guard source.kind == .repository else { return false }
-        if let ownerIsOrganization = source.ownerIsOrganization { return ownerIsOrganization }
-        if let login = accountLogin, !login.isEmpty,
-           source.owner.caseInsensitiveCompare(login) == .orderedSame {
-            return false
-        }
-        let fullName = "\(source.owner)/\(source.repo)"
-        if let visible = visibleRepositories.first(where: {
-            $0.fullName.caseInsensitiveCompare(fullName) == .orderedSame
-        }) {
-            return visible.ownerIsOrganization
-        }
-        // Unknown until the next refresh checks the owner type.
-        return true
-    }
-
-    /// Fills the owner type of repository sources saved before the field existed.
-    private func resolveMissingOwnerTypes(token: String?) async {
-        var changed = false
-        for index in snapshot.sources.indices {
-            let source = snapshot.sources[index]
-            guard source.kind == .repository, source.ownerIsOrganization == nil else { continue }
-            guard let verified = try? await client.verify(source, token: token),
-                  let ownerIsOrganization = verified.ownerIsOrganization else { continue }
-            snapshot.sources[index].ownerIsOrganization = ownerIsOrganization
-            changed = true
-        }
-        if changed {
-            SharedStore.saveSnapshot(snapshot)
-        }
-    }
-
     /// Short text for the settings when double sources are hidden.
     var duplicateSourcesNote: String? {
         let count = coveredSources.count
@@ -326,17 +289,12 @@ final class AppModel: ObservableObject {
     }
 
     /// Moves the selection from a hidden source to the source that covers it.
-    /// A repository without an organization owner is no longer in the sidebar, so the
-    /// selection falls back to all pull requests.
     private func remapSelectionToVisibleSource() {
         guard case .source(let id) = selection,
-              let source = snapshot.sources.first(where: { $0.id == id })
+              let source = snapshot.sources.first(where: { $0.id == id }),
+              let parent = SourceDeduplicator.parent(of: source, in: snapshot.sources, failedSourceIDs: failedSourceIDs)
         else { return }
-        if let parent = SourceDeduplicator.parent(of: source, in: snapshot.sources, failedSourceIDs: failedSourceIDs) {
-            selection = .source(parent.id)
-        } else if source.kind == .repository && !isOrganizationRepository(source) {
-            selection = .all
-        }
+        selection = .source(parent.id)
     }
 
     func removeSource(id: UUID) {
@@ -406,12 +364,7 @@ final class AppModel: ObservableObject {
         guard repositorySource(repoFullName: repository.fullName) == nil else { return }
         guard organizationSource(repoFullName: repository.fullName) == nil else { return }
         snapshot.sources.append(
-            TrackedSource(
-                kind: .repository,
-                owner: repository.owner,
-                repo: repository.name,
-                ownerIsOrganization: repository.ownerIsOrganization
-            )
+            TrackedSource(kind: .repository, owner: repository.owner, repo: repository.name)
         )
         SharedStore.saveSnapshot(snapshot)
         show("\(repository.fullName) wird jetzt beobachtet.", isError: false)

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 import UserNotifications
 
@@ -70,6 +71,44 @@ extension Notification.Name {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// Holds the single-instance lock for the whole run of the app.
+    private static var instanceLockFD: Int32 = -1
+
+    /// Path of the lock file in `~/Library/Application Support/RepoCheck`.
+    private static let instanceLockPath: String = {
+        let dir = SharedStore.fallbackDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("instance.lock").path
+    }()
+
+    /// Takes a non-blocking exclusive lock. Returns false when another
+    /// RepoCheck process already holds it. The LaunchAgent starts the binary
+    /// directly, so macOS LaunchServices does not stop a second start.
+    private static func acquireInstanceLock() -> Bool {
+        let fd = open(instanceLockPath, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return true }
+        if flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            close(fd)
+            return false
+        }
+        instanceLockFD = fd
+        return true
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard Self.acquireInstanceLock() else {
+            // Another RepoCheck already runs: bring it to the front and stop
+            // this second process before it opens a window.
+            let me = ProcessInfo.processInfo.processIdentifier
+            let bundleID = Bundle.main.bundleIdentifier ?? "com.repocheck.app"
+            if let existing = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .first(where: { $0.processIdentifier != me }) {
+                existing.activate(options: [.activateAllWindows])
+            }
+            exit(0)
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
 
